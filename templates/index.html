@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Curve Drawing Agent</title>
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+        
+        .panel {
+            background: white;
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+        }
+        
+        h1 {
+            color: white;
+            text-align: center;
+            margin-bottom: 20px;
+            font-size: 2.5em;
+        }
+        
+        h2 {
+            margin-bottom: 15px;
+            color: #333;
+        }
+        
+        #chat-container {
+            height: 500px;
+            overflow-y: auto;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 15px;
+            background: #f9f9f9;
+        }
+        
+        .message {
+            margin-bottom: 15px;
+            padding: 12px;
+            border-radius: 8px;
+            max-width: 80%;
+        }
+        
+        .message.user {
+            background: #2196F3;
+            color: white;
+            margin-left: auto;
+            text-align: right;
+        }
+        
+        .message.assistant {
+            background: #e0e0e0;
+            color: #333;
+        }
+        
+        .input-group {
+            display: flex;
+            gap: 10px;
+        }
+        
+        #message-input {
+            flex: 1;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            font-size: 14px;
+        }
+        
+        button {
+            padding: 12px 24px;
+            background: #2196F3;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: bold;
+            transition: all 0.3s;
+        }
+        
+        button:hover {
+            background: #1976D2;
+            transform: translateY(-2px);
+        }
+        
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+            transform: none;
+        }
+        
+        #canvas-container {
+            position: relative;
+        }
+        
+        canvas {
+            border: 3px solid #ddd;
+            border-radius: 12px;
+            cursor: crosshair;
+            background: white;
+            display: block;
+            margin: 0 auto;
+        }
+        
+        .canvas-controls {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+            flex-wrap: wrap;
+        }
+        
+        .canvas-controls button {
+            flex: 1;
+            min-width: 120px;
+        }
+        
+        #draw-mode-btn {
+            background: #4CAF50;
+        }
+        
+        #draw-mode-btn.active {
+            background: #F44336;
+        }
+        
+        #draw-mode-btn:hover {
+            background: #45a049;
+        }
+        
+        #draw-mode-btn.active:hover {
+            background: #d32f2f;
+        }
+        
+        .status {
+            margin-top: 10px;
+            padding: 10px;
+            background: #e3f2fd;
+            border-radius: 6px;
+            text-align: center;
+            font-size: 14px;
+            color: #1976D2;
+        }
+        
+        .examples {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 8px;
+            margin-top: 15px;
+        }
+        
+        .examples button {
+            font-size: 12px;
+            padding: 8px;
+        }
+        
+        @media (max-width: 1200px) {
+            .container {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <h1>📈 AI Curve Drawing Agent</h1>
+    
+    <div class="container">
+        <!-- Chat Panel -->
+        <div class="panel">
+            <h2>💬 Chat with Agent</h2>
+            <div id="chat-container"></div>
+            <div class="input-group">
+                <input type="text" id="message-input" placeholder="Describe a curve or ask about coordinates..." />
+                <button id="send-btn">Send</button>
+            </div>
+            
+            <div class="examples">
+                <button onclick="sendExample('draw a wavy line')">🌊 Wavy</button>
+                <button onclick="sendExample('make a spiral')">🌀 Spiral</button>
+                <button onclick="sendExample('draw an S curve')">💫 S-Curve</button>
+                <button onclick="sendExample('what coordinates did I draw?')">📍 My Coords</button>
+            </div>
+        </div>
+        
+        <!-- Canvas Panel -->
+        <div class="panel">
+            <h2>🎨 Drawing Canvas</h2>
+            <div id="canvas-container">
+                <canvas id="myCanvas" width="800" height="600"></canvas>
+            </div>
+            
+            <div class="canvas-controls">
+                <button id="draw-mode-btn">✏️ Enable Drawing</button>
+                <button onclick="clearCanvas()">🗑️ Clear</button>
+            </div>
+            
+            <div class="status" id="status">
+                Ready to draw! Total curves: <span id="curve-count">0</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        const canvas = document.getElementById('myCanvas');
+        const ctx = canvas.getContext('2d');
+        const chatContainer = document.getElementById('chat-container');
+        const messageInput = document.getElementById('message-input');
+        const sendBtn = document.getElementById('send-btn');
+        const drawModeBtn = document.getElementById('draw-mode-btn');
+        const curveCountSpan = document.getElementById('curve-count');
+        const statusDiv = document.getElementById('status');
+        
+        let objects = [];
+        let isDrawing = false;
+        let drawMode = false;
+        let currentDrawing = [];
+        let animationProgress = {};
+        
+        // Socket events
+        socket.on('connect', () => {
+            console.log('Connected to server');
+        });
+        
+        socket.on('canvas_state', (data) => {
+            objects = data.objects;
+            curveCountSpan.textContent = objects.length;
+            drawObjects();
+        });
+        
+        socket.on('curve_saved', (data) => {
+            if (data.success) {
+                statusDiv.innerHTML = `✅ ${data.message} Total: ${data.totalCurves}`;
+                curveCountSpan.textContent = data.totalCurves;
+            } else {
+                statusDiv.innerHTML = `❌ Error: ${data.error}`;
+            }
+        });
+        
+        socket.on('action_complete', (data) => {
+            if (!data.success) {
+                addMessage('assistant', `Error: ${data.error}`);
+            }
+        });
+        
+        // Drawing mode
+        drawModeBtn.addEventListener('click', () => {
+            drawMode = !drawMode;
+            drawModeBtn.classList.toggle('active');
+            if (drawMode) {
+                drawModeBtn.textContent = '🛑 Stop Drawing';
+                statusDiv.innerHTML = '✏️ Draw on canvas! Release mouse to save.';
+            } else {
+                drawModeBtn.textContent = '✏️ Enable Drawing';
+                statusDiv.innerHTML = `Ready to draw! Total curves: ${objects.length}`;
+            }
+        });
+        
+        // Canvas drawing events
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        canvas.addEventListener('mouseup', stopDrawing);
+        canvas.addEventListener('mouseleave', stopDrawing);
+        
+        // Touch events
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const rect = canvas.getBoundingClientRect();
+            startDrawing({
+                clientX: touch.clientX,
+                clientY: touch.clientY
+            });
+        });
+        
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            draw({
+                clientX: touch.clientX,
+                clientY: touch.clientY
+            });
+        });
+        
+        canvas.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            stopDrawing();
+        });
+        
+        function startDrawing(e) {
+            if (!drawMode) return;
+            isDrawing = true;
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            currentDrawing = [{ x: x, y: y }];
+        }
+        
+        function draw(e) {
+            if (!isDrawing || !drawMode) return;
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            
+            currentDrawing.push({ x: x, y: y });
+            
+            // Redraw everything
+            drawObjects();
+            
+            // Draw current stroke
+            ctx.strokeStyle = '#FF5722';
+            ctx.lineWidth = 3;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(currentDrawing[0].x, currentDrawing[0].y);
+            for (let i = 1; i < currentDrawing.length; i++) {
+                ctx.lineTo(currentDrawing[i].x, currentDrawing[i].y);
+            }
+            ctx.stroke();
+        }
+        
+        function stopDrawing() {
+            if (!isDrawing || !drawMode) return;
+            isDrawing = false;
+            
+            if (currentDrawing.length > 2) {
+                const userCurve = {
+                    type: 'curve',
+                    curveType: 'user_drawn',
+                    description: 'User drawn curve',
+                    points: currentDrawing,
+                    color: '#FF5722',
+                    lineWidth: 3,
+                    filled: false,
+                    smooth: false,
+                    id: `user_${Date.now()}`,
+                    animating: false
+                };
+                
+                // Send to server
+                socket.emit('save_drawn_curve', { curve: userCurve });
+                
+                drawMode = false;
+                drawModeBtn.classList.remove('active');
+                drawModeBtn.textContent = '✏️ Enable Drawing';
+            }
+            
+            currentDrawing = [];
+            drawObjects();
+        }
+        
+        // Draw functions
+        function drawCurve(curve, progress) {
+            const points = curve.points;
+            if (!points || points.length < 2) return;
+            
+            const numPoints = Math.floor(points.length * progress);
+            const visiblePoints = points.slice(0, Math.max(2, numPoints));
+            
+            ctx.strokeStyle = curve.color;
+            ctx.lineWidth = curve.lineWidth || 3;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            
+            if (curve.curveType === 'bezier' && points.length >= 3) {
+                ctx.beginPath();
+                ctx.moveTo(points[0].x, points[0].y);
+                
+                if (points.length === 4 && progress >= 1) {
+                    ctx.bezierCurveTo(
+                        points[1].x, points[1].y,
+                        points[2].x, points[2].y,
+                        points[3].x, points[3].y
+                    );
+                } else {
+                    for (let i = 1; i < visiblePoints.length; i++) {
+                        ctx.lineTo(visiblePoints[i].x, visiblePoints[i].y);
+                    }
+                }
+                ctx.stroke();
+                
+                // Draw control points
+                if (progress >= 1) {
+                    ctx.fillStyle = curve.color + '40';
+                    ctx.strokeStyle = curve.color;
+                    ctx.lineWidth = 1;
+                    ctx.setLineDash([5, 5]);
+                    
+                    for (let i = 0; i < points.length - 1; i++) {
+                        ctx.beginPath();
+                        ctx.moveTo(points[i].x, points[i].y);
+                        ctx.lineTo(points[i+1].x, points[i+1].y);
+                        ctx.stroke();
+                    }
+                    
+                    ctx.setLineDash([]);
+                    
+                    for (let i = 0; i < points.length; i++) {
+                        ctx.beginPath();
+                        ctx.arc(points[i].x, points[i].y, 5, 0, 2 * Math.PI);
+                        ctx.fill();
+                        ctx.strokeStyle = '#fff';
+                        ctx.lineWidth = 2;
+                        ctx.stroke();
+                    }
+                }
+            } else {
+                // Draw smooth curve
+                ctx.beginPath();
+                ctx.moveTo(visiblePoints[0].x, visiblePoints[0].y);
+                
+                for (let i = 1; i < visiblePoints.length; i++) {
+                    ctx.lineTo(visiblePoints[i].x, visiblePoints[i].y);
+                }
+                
+                ctx.stroke();
+                
+                // Show endpoints for user-drawn curves
+                if (curve.curveType === 'user_drawn' && progress >= 1) {
+                    // Start point (green)
+                    ctx.fillStyle = '#4CAF50';
+                    ctx.beginPath();
+                    ctx.arc(points[0].x, points[0].y, 6, 0, 2 * Math.PI);
+                    ctx.fill();
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                    
+                    // End point (red)
+                    ctx.fillStyle = '#F44336';
+                    ctx.beginPath();
+                    ctx.arc(points[points.length-1].x, points[points.length-1].y, 6, 0, 2 * Math.PI);
+                    ctx.fill();
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+            }
+        }
+        
+        function drawObjects() {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            let stillAnimating = false;
+            
+            objects.forEach((obj, index) => {
+                if (animationProgress[obj.id] === undefined) {
+                    animationProgress[obj.id] = obj.animating ? 0 : 1;
+                }
+                
+                let progress = animationProgress[obj.id];
+                
+                if (progress < 1) {
+                    animationProgress[obj.id] += 0.02;
+                    progress = animationProgress[obj.id];
+                    stillAnimating = true;
+                    if (progress >= 1) {
+                        animationProgress[obj.id] = 1;
+                        progress = 1;
+                    }
+                }
+                
+                if (obj.type === 'curve') {
+                    drawCurve(obj, progress);
+                }
+            });
+            
+            if (stillAnimating) {
+                requestAnimationFrame(drawObjects);
+            }
+        }
+        
+        // Chat functions
+        function addMessage(role, content) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${role}`;
+            messageDiv.textContent = content;
+            chatContainer.appendChild(messageDiv);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+        
+        async function sendMessage() {
+            const message = messageInput.value.trim();
+            if (!message) return;
+            
+            addMessage('user', message);
+            messageInput.value = '';
+            sendBtn.disabled = true;
+            
+            try {
+                const response = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ message })
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    addMessage('assistant', data.action_data.response);
+                    
+                    // Execute action if needed
+                    if (data.action_data.action !== 'NONE' && 
+                        data.action_data.action !== 'ANALYZE_USER_CURVE' &&
+                        data.action_data.action !== 'GET_COORDINATES') {
+                        socket.emit('execute_action', { action_data: data.action_data });
+                    }
+                } else {
+                    addMessage('assistant', `Error: ${data.error}`);
+                }
+            } catch (error) {
+                addMessage('assistant', `Error: ${error.message}`);
+            } finally {
+                sendBtn.disabled = false;
+            }
+        }
+        
+        function sendExample(text) {
+            messageInput.value = text;
+            sendMessage();
+        }
+        
+        function clearCanvas() {
+            if (confirm('Clear all curves?')) {
+                fetch('/api/clear', { method: 'POST' })
+                    .then(() => {
+                        objects = [];
+                        drawObjects();
+                        curveCountSpan.textContent = '0';
+                        statusDiv.innerHTML = 'Canvas cleared!';
+                    });
+            }
+        }
+        
+        // Event listeners
+        sendBtn.addEventListener('click', sendMessage);
+        messageInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendMessage();
+        });
+        
+        // Initial draw
+        drawObjects();
+    </script>
+</body>
+</html>
